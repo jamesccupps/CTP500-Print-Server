@@ -127,6 +127,15 @@ class CatProtocolTests(unittest.TestCase):
 
 
 class MarkupTests(unittest.TestCase):
+    def test_extra_spaces_before_the_text_and_long_lines(self):
+        blocks = markup.parse("#    Title\n- [x]\t  done\n*     item")
+        self.assertEqual([(b["type"], b.get("text") or b["items"][0]) for b in blocks],
+                         [("heading", "Title"), ("checklist", {"text": "done", "done": True}), ("list", "item")])
+        t = time.perf_counter()                 # a long run of spaces can't make a pattern slow
+        for start in ("#", "* [] ", "* "):
+            markup.parse(start + " " * 50000 + "x")
+        self.assertLess(time.perf_counter() - t, 5)
+
     def test_kinds(self):
         blocks = markup.parse("# Title\n- [ ] a\n- [x] b\n- [ ]\n- c\n---\n- - -\n===\nMilk ..... $3\n> Note\n"
                               "[qr] https://x.y\n[banner] HI\n[center][big] Big\n**Bold**\nplain\nmore")
@@ -743,6 +752,16 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("/api/jobs/nope/reprint", {})[0], 404)
         self.assertEqual(self.call("/api/wat")[0], 404)
         self.assertEqual(self.call("/../config.json")[0], 404)
+
+    def test_job_pictures_only_by_job_name(self):
+        job = json.loads(self.call("/api/print/text?wait=1", b"a picture")[1])["job"]
+        self.assertEqual(self.call(f"/api/jobs/{job['id']}.png")[0], 200)
+        # on a Windows server "D:name" made the path start over on drive D (a drive letter restarts a path)
+        for bad in ("D:name", "..", "a.b", "-x", "x%5Cy"):
+            self.assertEqual(self.call(f"/api/jobs/{bad}.png")[0], 404, bad)
+        from ctp500.server import header_value
+        self.assertEqual(header_value('attachment; filename="a\r\nSet-Cookie: x"'),
+                         'attachment; filename="a  Set-Cookie: x"')     # one line: no second header
 
     def test_other_web_sites_cannot_print(self):
         code, _, _ = self.call("/api/print/text", b"spam", headers={"Origin": "http://evil.example"})

@@ -20,8 +20,10 @@ from __future__ import annotations
 import re
 
 _TAG = re.compile(r"^\[(center|right|left|big|small|huge|mono|serif|bold|qr|banner)\]\s*", re.I)
-_CHECK = re.compile(r"^\s*[-*]\s+\[( |x|X)?\](?:\s+(.*))?$")
-_BULLET = re.compile(r"^\s*[-*•](?:\s+(.*))?$")
+# one \s before the text (its other leading spaces are stripped in code): "\s+(.*)" could split a run of spaces
+# many ways, which code scanning flags as slow on long lines
+_CHECK = re.compile(r"^\s*[-*]\s+\[( |x|X)?\](?:\s(.*))?$")
+_BULLET = re.compile(r"^\s*[-*•](?:\s(.*))?$")
 _LEADER = re.compile(r"^(.*?\S)\s*\.{4,}\s*(\S.*)$")
 _SIZES = {"small": 18, "big": 32, "huge": 48}
 
@@ -92,20 +94,20 @@ def parse(text: str, size: int = 24, font: str = "sans") -> list[dict]:
             flush()
             blocks.append({"type": "line", "thickness": 4})
             continue
-        heading = re.match(r"^(#{1,3})\s+(.*)$", stripped)
+        heading = re.match(r"^(#{1,3})\s(.*)$", stripped)
         if heading:
             flush()
-            tags, rest = _tags(heading.group(2))
+            tags, rest = _tags(heading.group(2).lstrip())
             block = _style(tags, {"type": "heading", "level": len(heading.group(1)), "text": rest, "font": font})
             blocks.append(block)
             continue
         m = _CHECK.match(line)
         if m:
-            add_item("checklist", {"text": m.group(2) or "", "done": (m.group(1) or "").lower() == "x"})
+            add_item("checklist", {"text": (m.group(2) or "").lstrip(), "done": (m.group(1) or "").lower() == "x"})
             continue
         m = _BULLET.match(line)
         if m:
-            add_item("list", m.group(1) or "")
+            add_item("list", (m.group(1) or "").lstrip())
             continue
         if stripped.startswith(">"):
             flush()

@@ -30,6 +30,7 @@ import json
 import mimetypes
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -50,6 +51,16 @@ MAX_BODY = 40 * 1024 * 1024
 CAMERA_OVERRIDES = ("style", "detail", "weight", "frame", "caption", "sideways", "zoom", "sharpen", "printer")
 IMAGE_OPTIONS = ("dither", "style", "detail", "weight", "brightness", "contrast", "width", "rotate", "threshold",
                  "auto_contrast", "invert", "align")
+
+
+# A job's id as Job makes it (MMDDhhmmss-n): its picture's file name comes from the address, so nothing else may
+# name a file (on a Windows server "D:name" pointed at another drive, since a drive letter restarts a path).
+_JOB_ID = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,40}")
+
+
+def header_value(value) -> str:
+    """A header value on one line: a line break would end the header there and start a new one."""
+    return str(value).replace("\r", " ").replace("\n", " ")
 
 
 class _TooBig(ValueError):
@@ -806,7 +817,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Disposition", header_value(f'attachment; filename="{filename}"'))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             if self.command != "HEAD":
@@ -832,7 +843,7 @@ class Handler(BaseHTTPRequestHandler):
             del headers["Content-Length"]
         self.send_response(code)
         for k, v in headers.items():
-            self.send_header(k, v)
+            self.send_header(k, header_value(v))
         self.end_headers()
         if self.command != "HEAD" and code != 304:
             self.wfile.write(body)
@@ -982,8 +993,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"jobs": [j.as_dict() for j in reversed(svc.jobs())]})
         if path.startswith("/api/jobs/") and path.endswith(".png"):
             job_id = path[len("/api/jobs/"):-4]
-            file = os.path.join(svc.jobs_dir, f"{job_id}.png")
-            if "/" in job_id or "\\" in job_id or not os.path.exists(file):
+            if not _JOB_ID.fullmatch(job_id):
+                return self._error(404, "no such job")
+            folder = os.path.join(os.path.abspath(svc.jobs_dir), "")
+            file = os.path.normpath(os.path.join(folder, f"{job_id}.png"))
+            if not file.startswith(folder) or not os.path.exists(file):
                 return self._error(404, "no such job")
             with open(file, "rb") as f:   # a job's picture never changes
                 return self._send(200, f.read(), "image/png", {"Cache-Control": "private, max-age=31536000, immutable"})
